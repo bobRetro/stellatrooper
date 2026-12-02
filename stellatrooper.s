@@ -74,8 +74,8 @@ sizes                   ds.b #MAXSPRITE + 1 ; list of sprite sizes
 sprtmot                 ds.b #MAXSPRITE + 1 ; list of sprite motion values
 flglst                  ds.b #MAXSPRITE + 1 ; flags used for conflicts
 
-nxtsprt                                ; list sprites to draw this frame
-sprtlst                 ds.b #MAXSPRITE + 1 ; #nxtsprt
+nxtsprt                 ds.b #MAXSPRITE + 1 ; list sprites to draw this frame
+sprtlst                 ds.b #MAXSPRITE + 1 ; persistent sorted sprite indices
 shapes                  ds.b #MAXSPRITE + 1 ; list of sprite shapes
 spriteAction            ds.b #MAXSPRITE + 1 ; various status variables for sprites
 spriteVar               ds.b #MAXSPRITE + 1 ; 1 temp var for each sprite
@@ -523,6 +523,16 @@ nxt2
     ror                                ;2
     sta REFP0                          ;3 set reflection inside HBLANK before pixels clock out
     lda (colorlo),y                    ;5 get color for next line of player 0
+    cpy #$06                           ;2 top line?
+    bne nxt2_col_ok                    ;2/3
+    ldx colorlo                        ;3 helicopter (colorlo == #<color0 == 0)?
+    bne nxt2_col_ok                    ;2/3
+    lda frameCounter                   ;3
+    and #$02                           ;2 0 or 2
+    asl                                ;2 0 or 4
+    asl                                ;2 0 or 8
+    eor #$0b                           ;2 $0b (light) or $03 (dark)
+nxt2_col_ok
     sta COLUP0                         ;3 put color value in player 0 color reg
     sty countP0                        ;3 update scanlines left
     jmp nxt3                           ;3
@@ -625,43 +635,50 @@ nextpos1
     iny
     rts
 
+; Insertion sort on persistent sprtlst (descending vpos; inactive < 0 at end)
 sortSprites
-    ldx #MAXSPRITE
-il0a                                   ; initialize sorting list
-    txa
-    sta sprtlst,x
-    dex
-    bpl il0a
-    stx tempvar2
-nxtsrt
-    ldx #MAXSPRITE-1
-srtloop
-    ldy sprtlst,x                      ;4
-    lda vpos,y                         ;4
-    ldy sprtlst+1,x                    ;4
-    cmp vpos,y                         ;4
-    bpl noswtch                        ;2/3
-    lda sprtlst,x                      ;4
-    sty sprtlst,x                      ;4
-    sta sprtlst+1,x                    ;4
-noswtch
-    dex                                ;2
-    cpx tempvar2
-    bne srtloop                        ;2/3
-    inc tempvar2
-    lda tempvar2
-    cmp #MAXSPRITE-1
-    bne nxtsrt                         ;2/3
+    ldx #$01                           ; i = 1..MAXSPRITE
+ss_outer
+    ldy sprtlst,x                      ; key_spr = sprtlst[i]
+    lda vpos,y                         ; key_vpos = vpos[key_spr]
+    bmi ss_next                        ; inactive sprites stay at end
+    sta tempvar                        ; save key_vpos
+    sty nxtsize                        ; save key_spr
+    stx tempvar2                       ; save outer index i
+ss_inner
+    dex                                ; j = i - 1 .. 0
+    bmi ss_insert                      ; reached front -> insert at 0
+    ldy sprtlst,x                      ; elem = sprtlst[j]
+    lda vpos,y                         ; elem_vpos = vpos[elem]
+    bmi ss_shift                       ; inactive elem -> shift right
+    cmp tempvar                        ; elem_vpos >= key_vpos?
+    bcs ss_insert                      ; yes -> insertion point found
+ss_shift
+    sty sprtlst+1,x                    ; sprtlst[j+1] = elem
+    jmp ss_inner
+ss_insert
+    lda nxtsize                        ; restore key_spr
+    sta sprtlst+1,x                    ; sprtlst[j+1] = key_spr
+    ldx tempvar2                       ; restore outer index i
+ss_next
+    inx
+    cpx #MAXSPRITE+1
+    bne ss_outer
     rts
 
 zrtsprt
     ldx #$0
     ldy #$0
 zrtloop
+    stx tempvar                        ; save sorted index
+    lda sprtlst,x
+    tax                                ; X = sprite ID
+    lda vpos,x
+    bmi zrt_inact                      ; skip inactive sprites
     lda flglst,x
     and #$40
     bne zrt1
-    lda sprtlst,x
+    txa
     sta nxtsprt,y
     lda flglst,x
     ora #$80
@@ -671,12 +688,23 @@ zrt1
     lda flglst,x
     and #$8f
     sta flglst,x
+    jmp zrt_next
+zrt_inact
+    lda #$00                           ; clear stale flags on inactive sprite
+    sta flglst,x
+zrt_next
+    ldx tempvar
     inx
     cpx #MAXSPRITE+1
     bne zrtloop
     cpy #MAXSPRITE+1
     beq zrt2
-    lda #$0
+    tya
+    bne zrt_pad
+    lda sprtlst                        ; 0 drawn -> pad with inactive sprtlst[0]
+    jmp zrt3
+zrt_pad
+    lda nxtsprt                        ; pad unused slots with topmost drawn sprite
 zrt3
     sta nxtsprt,y
     iny
@@ -689,10 +717,11 @@ zrt2
 pri0
     lda #SCREEN_HEIGHT+$10
     sta tempvar
-    ldx #$0                            ; initialize list pointer
+    ldx #$0                            ; initialize sorted list pointer
 pri1
     ldy sprtlst,x                      ; Get sprite #
     lda vpos,y                         ; Get sprite y's vpos
+    bmi pri_done                       ; inactive (sorted at end) -> done
     cmp tempvar                        ; Compare to current line
     bpl pri2                           ; If there is a conflict go to pri2
     stx tempvar2
@@ -704,6 +733,7 @@ pri1
     inx
     cpx #MAXSPRITE+1
     bne pri1
+pri_done
     rts
 pri2
     stx tempvar2                       ; save list pointer in tempvar2
@@ -714,10 +744,10 @@ pri2
     bpl pri2a
     sta tempvar                        ; Save as next possible vpos
 pri2a
-    ldx tempvar2                       ; get list pointer
-    lda flglst,x                       ; get sprite #
+    lda flglst,y                       ; mark conflict on sprite ID y
     ora #$20                           ; Set "conflict" flag
-    sta flglst,x
+    sta flglst,y
+    ldx tempvar2                       ; restore list pointer
     inx
     cpx #MAXSPRITE+1
     bne pri1
@@ -725,12 +755,15 @@ pri2a
 
 res0
     lda #$0
-    sta tempvar                        ; first sprite in conflict group
+    sta tempvar                        ; 1 + sprite ID of first conflict (0 = none)
     sta tempvar2                       ; previous sprite chosen indicator
     ldx #MAXSPRITE
 res1
-; for each sprite, see if the conflict flag is set
-    lda flglst,x                       ; get sprite #
+; for each sprite in sorted order, see if conflict flag is set
+    ldy sprtlst,x                      ; Y = sprite ID
+    lda vpos,y
+    bmi res5                           ; skip inactive sprites
+    lda flglst,y                       ; get sprite flags
     and #$20                           ; check bit 5
     bne res2                           ; if conflict go to res2
 ; No conflict, or beginning of a conflict group:
@@ -738,33 +771,39 @@ res1
     ldy tempvar2                       ; was the last sprite drawn last frame?
     cpy #$1
     bne res1a                          ; nope, don't set this one to be drawn
-    lda flglst,x                       ; yes, so this sprite gets a turn!
+    ldy sprtlst,x                      ; yes, so this sprite gets a turn!
+    lda flglst,y
     and #$bf                           ; clear the don't draw flag
-    sta flglst,x
+    sta flglst,y
     jmp res6
 res1a
 ; If last sprite had a conflict (tempvar != 0), end of conflict group.
 ; Pick first sprite in group if none chosen yet.
     ldy tempvar                        ; was there a conflict before?
     beq res5                           ; nope get outta here
-    lda flglst,x                       ; get sprite # x
+    ldy sprtlst,x                      ; get sprite ID
+    lda flglst,y
     ora #$40
-    sta flglst,x                       ; set the "don't draw" flag
+    sta flglst,y                       ; set the "don't draw" flag
     ldy tempvar2                       ; we're at the last conflicting sprite
     bmi res6                           ; if a sprite has been chosen, get out
-    ldy tempvar                        ; get first sprite w/conflict
-    lda flglst,y
+    ldy tempvar                        ; get 1 + first sprite w/conflict
+    lda flglst-1,y
     and #$bf                           ; clear the "don't draw" flag
-    sta flglst,y
+    sta flglst-1,y
     jmp res6
 res2
-    lda flglst,x                       ; get sprite #
+    lda flglst,y                       ; get sprite flags
     ora #$40
-    sta flglst,x                       ; set "don't draw" flag
-    ldy tempvar                        ; check to see if first conflict
+    sta flglst,y                       ; set "don't draw" flag
+    lda tempvar                        ; check to see if first conflict
     bne res3                           ; nope, go to res3
-    stx tempvar                        ; yep, save first conflicting sprite in tempvar
+    tya
+    clc
+    adc #$01
+    sta tempvar                        ; save 1 + first conflicting sprite ID
 res3
+    lda flglst,y
     and #$80                           ; was it drawn?
     beq res4                           ; nope, go to res4
     lda #$1
@@ -775,9 +814,9 @@ res4
     cmp #$1
     bne res5                           ; no, not found, so don't draw this one
 ; Previous sprite in group was drawn last frame -> draw this one this frame!
-    lda flglst,x                       ; get sprite #
+    lda flglst,y                       ; get sprite flags
     and #$bf                           ; clear "don't draw" flag
-    sta flglst,x
+    sta flglst,y
     lda #$81                           ; Indicate a sprite has been chosen
     sta tempvar2                       ; for this group with a negative number.
     bne res5                           ; continue with loop
@@ -1389,9 +1428,11 @@ changed_bits
 ; Initializes wave sprites without wiping active player missiles
 spawn_wave
     ldx #MAXSPRITE
-il0                                    ; necessary to initialize sorting routine
+il0                                    ; initialize sorted list & flicker flags
     txa
     sta sprtlst,x
+    lda #$00
+    sta flglst,x
     dex
     bpl il0
     ldx #MAXSPRITE
@@ -1682,6 +1723,16 @@ ts_heli_draw
     lda shape0,y
     sta GRP0
     lda color0,y
+    cpy #$06                           ; top rotor blade line
+    bne ts_heli_col_ok
+    lda frameCounter
+    and #$02                           ; alternate every 2 frames
+    beq ts_heli_col_norm
+    lda #$04                           ; dark gray blade phase
+    bne ts_heli_col_ok
+ts_heli_col_norm
+    lda color0,y
+ts_heli_col_ok
     sta COLUP0
     sta WSYNC
     sta WSYNC
@@ -1691,7 +1742,7 @@ ts_heli_draw
     lda #$00
     sta GRP0
     sta NUSIZ0
-    ldx #19
+    ldx #15
 ts_pad4
     sta WSYNC
     dex
@@ -1764,6 +1815,7 @@ gameOverBanner
     ldx #30                            ; " OVER "
     lda #$44
     jsr draw48Row
+    sta WSYNC
     lda frameCounter
     and #$10
     beq go_pulse_hi
@@ -2358,7 +2410,8 @@ plane_set_pos
     sta sprhmot,y
     stx hpos,y
     lda rand2
-    and #$84
+    and #$80                           ; random vertical direction (up/down)
+    ora #$06                           ; slight vertical drift (1 line / 32 frames)
     sta sprvmot,y
     lda #$5
     sta sizes,y
@@ -2399,6 +2452,23 @@ cs_b1_not_plane
 plane_speed .byte $02,$02,$01,$01,$01,$01,$01,$01
 
 plane                                  ; STATUS = 7
+    lda vpos,y
+    bpl pl_check_low
+    rts
+pl_check_low
+    cmp #$34
+    bpl pl_check_hi
+    lda sprvmot,y
+    and #$7f                           ; bounce up
+    sta sprvmot,y
+    jmp pl_chk_hpos
+pl_check_hi
+    cmp #$4a
+    bmi pl_chk_hpos
+    lda sprvmot,y
+    ora #$80                           ; bounce down
+    sta sprvmot,y
+pl_chk_hpos
     jsr checkHpos
     cmp #$60
     bpl exit_plane
