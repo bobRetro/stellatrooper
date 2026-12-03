@@ -49,6 +49,8 @@ STATE_TITLE             = $00
 STATE_PLAY              = $01
 STATE_DYING             = $02
 STATE_GAMEOVER          = $03
+STATE_LEVEL             = $04
+STATE_BONUS             = $05
 
 ; Sound effect IDs ordered by priority (sfx0Type)
 SFX_NONE                = $00
@@ -58,6 +60,7 @@ SFX_EXPLOSION           = $03
 SFX_LAND                = $04
 SFX_WAVE                = $05
 SFX_GAMEOVER            = $06
+SFX_BONUS               = $07
 
     SEG.U variables
     org $80
@@ -254,6 +257,14 @@ not_title_state
     bne not_gameover_state
     jmp gameOverBanner
 not_gameover_state
+    cmp #STATE_LEVEL
+    bne not_level_state
+    jmp levelBanner
+not_level_state
+    cmp #STATE_BONUS
+    bne not_bonus_state
+    jmp bonusScreen
+not_bonus_state
     sty WSYNC
     sta HMOVE
     ldy p1pos
@@ -284,8 +295,10 @@ joyMoved
     ldy #$0
     dec joyTimer
     bpl joyNotMoved
-    ldx #JOY_DELAY_TIME
-    stx joyTimer
+    ldx maxShots
+    ldy joy_delay_tbl-1,x
+    sty joyTimer
+    ldy #$0                            ; restore Y = 0 for REFP1
     ldx p1pos
     rol
 joyCheckRight
@@ -1186,6 +1199,14 @@ not_ovs_dying
     bne not_ovs_gameover
     jmp ovs_gameover
 not_ovs_gameover
+    cmp #STATE_LEVEL
+    bne not_ovs_level
+    jmp ovs_level
+not_ovs_level
+    cmp #STATE_BONUS
+    bne not_ovs_bonus
+    jmp ovs_bonus
+not_ovs_bonus
 
 ; STATE_PLAY overscan logic
     lda shotPenaltyTimer
@@ -1218,30 +1239,7 @@ evenframe
 do_coll_exp
     jsr call_coll_b1
     jsr explosion
-
-    ldx #MAXSPRITE-1
-wave_loop
-    lda vpos,x
-    bmi wl_next
-    jmp ovs
-wl_next
-    dex
-    bpl wave_loop
-; All enemies cleared -> advance to next wave without wiping active missiles
-    lda foxholes
-    bpl wl_advance
-    jmp ovs
-wl_advance
-    inc waveNumber
-    lda #$00
-    sta waveKills
-    lda #$00
-    ldx #$02                           ; 200 pt wave-clear bonus
-    jsr incscore
-    lda #SFX_WAVE
-    ldx #$14
-    jsr trigger_sfx0
-    jsr spawn_wave
+ovs_done
     jmp ovs
 
 frame2_coll
@@ -1311,6 +1309,47 @@ ovs_gameover
     lda gameOverTimer
     beq ovs_check_fire
     dec gameOverTimer
+    jmp ovs
+
+ovs_level
+    jsr explosion
+    dec gameOverTimer
+    bne ovs
+    lda #STATE_PLAY
+    sta gameState
+    jmp ovs
+
+ovs_bonus
+    jsr explosion
+    dec gameOverTimer
+    bne ovs
+ovs_b_next
+    ldx waveKills
+    cpx #$06
+    bcs ovs_b_done
+    inc waveKills
+    lda bitpos,x
+    and foxholes
+    bne ovs_b_next                     ; occupied -> skip immediately
+    lda #$00
+    ldx #$01                           ; 100 pt bonus for this empty slot
+    jsr incscore
+    lda #SFX_BONUS
+    ldx #$0a
+    jsr trigger_sfx0
+    lda #60
+    sta gameOverTimer
+    jmp ovs
+ovs_b_done
+    lda #$00
+    sta waveKills
+    lda #STATE_LEVEL
+    sta gameState
+    lda #90
+    sta gameOverTimer
+    lda #SFX_WAVE
+    ldx #$30
+    jsr trigger_sfx0
 
 ovs
     jsr call_sfx_b1                    ; update 2-channel TIA audio every frame
@@ -1416,6 +1455,7 @@ no_explosion
 explosion_anim
     .byte EXPL0_GR,EXPL0_GR,EXPL1_GR,EXPL1_GR
     .byte EXPL2_GR,EXPL2_GR,EXPL3_GR,EXPL3_GR
+joy_delay_tbl .byte JOY_DELAY_TIME+4,JOY_DELAY_TIME+2,JOY_DELAY_TIME
 
 changed_bits
     ldx frameCounter
@@ -1506,6 +1546,7 @@ d7 .byte $20,$20,$10,$10,$08,$08,$04,$78
 d8 .byte $38,$44,$44,$44,$38,$44,$44,$38
 d9 .byte $38,$44,$04,$3c,$44,$44,$44,$38
 digit .byte #<d0,#<d1,#<d2,#<d3,#<d4,#<d5,#<d6,#<d7,#<d8,#<d9
+ch_L .byte $fe,$c0,$c0,$c0,$c0,$c0,$c0,$c0
 
 incscore
 ; a = lo byte of score increase, x = hi byte of score increase
@@ -1614,6 +1655,10 @@ draw48Row
     sta $f1
     sta $f3
     sta $f5
+    sta $f7
+    sta $f9
+    sta $fb
+d48_line2
     sta WSYNC                          ; Line 2: strobe RESP0/1 and finish high-byte pointers
     sta HMCLR
     lda #$03
@@ -1633,10 +1678,6 @@ draw48Row
     sta RESP1
     lda #$20                           ; shift P1 2px left to stay adjacent to P0
     sta HMP1
-    lda #>textFont
-    sta $f7
-    sta $f9
-    sta $fb
     sta WSYNC                          ; Line 3
     sta HMOVE
 d48_loop
@@ -1868,6 +1909,25 @@ go_noref
     sta vline
     jmp setup_p1_m1
 
+draw48Level
+    sta WSYNC
+    lda #$1e                           ; yellow text
+    sta COLUP0
+    sta COLUP1
+    lda #<ch_L
+    sta $f0
+    lda #<ship0                        ; 8 zero bytes (space)
+    sta $f2
+    sta $f4
+    lda #>d0
+    sta $f1
+    sta $f3
+    sta $f5
+    sta $f7
+    sta $f9
+    sta $fb
+    jmp d48_line2
+
     org $0e80
     rorg $de80
 oddframe
@@ -1885,6 +1945,60 @@ call_coll_b1
     jsr collision_b1
     BANK_SWITCH 0
     rts
+
+levelBanner
+    lda #$00
+    sta COLUBK
+    sta GRP0
+    sta GRP1
+    sta PF0
+    sta PF1
+    sta PF2
+    sta ENAM1
+    ldx waveNumber
+    inx                                ; display 1-based level (001..255)
+    ldy #$00
+lb_hun
+    cpx #100
+    bcc lb_hun_done
+    txa
+    sbc #100
+    tax
+    iny
+    bne lb_hun
+lb_hun_done
+    lda digit,y
+    sta $f6
+    ldy #$00
+lb_ten
+    cpx #10
+    bcc lb_ten_done
+    txa
+    sbc #10
+    tax
+    iny
+    bne lb_ten
+lb_ten_done
+    lda digit,y
+    sta $f8
+    lda digit,x
+    sta $fa
+    ldx #68
+lb_pad1
+    sta WSYNC
+    dex
+    bne lb_pad1
+    jsr draw48Level
+    ldx #80
+lb_pad2
+    sta WSYNC
+    dex
+    bne lb_pad2
+    jmp overscan
+
+bonusScreen
+    ldx #162
+    bne lb_pad2
 
     org $0f00
     rorg $df00
@@ -1951,11 +2065,13 @@ startNewGame
     sta p1hpos
     lda #SCREEN_HEIGHT - $13
     sta countP1
-    lda #STATE_PLAY
+    lda #STATE_LEVEL
     sta gameState
+    lda #90
+    sta gameOverTimer
     jsr init
     lda #SFX_WAVE
-    ldx #$14
+    ldx #$30
     jsr trigger_sfx0
     rts
 
@@ -2051,7 +2167,7 @@ no_new_object
 wave_spawn_mask .byte $3f,$3f,$37,$1f,$17,$0f,$0f,$07
 wave_max_planes .byte $01,$02,$02,$02,$03,$03,$03,$03
 wave_heli_speed .byte $02,$02,$02,$01,$01,$01,$01,$01
-wave_drop_time .byte $18,$15,$12,$10,$0e,$0c,$0a,$09
+wave_drop_time .byte $15,$13,$12,$10,$0e,$0c,$0a,$09
 
 find_hole                              ; STATUS = 1
     lda foxholes
@@ -3048,9 +3164,26 @@ inc_wave_kills_b1
     lda #$00
     sta waveKills
     inc waveNumber
-    lda #SFX_WAVE
-    ldx #$14
-    jsr set_sfx0_b1
+    lda #STATE_BONUS
+    sta gameState
+    lda #$01
+    sta gameOverTimer
+    ldx #MAXMISSLE
+iwkb1_clr_m
+    lda #$dd
+    sta m1vpos,x
+    dex
+    bpl iwkb1_clr_m
+    ldx #MAXSPRITE-1
+iwkb1_clr_s
+    lda #$dd
+    sta vpos,x
+    lda #GET_NEW_OBJECT
+    sta spriteAction,x
+    dex
+    bpl iwkb1_clr_s
+    lda #$00
+    sta planeCount
 iwkb1_done
     rts
 
@@ -3284,12 +3417,18 @@ update_sfx_b1
     cmp #SFX_WAVE
     beq sfx_do_wave
     cmp #SFX_GAMEOVER
-    beq sfx_do_gameover
+    bne sfx_chk_bonus
+    jmp sfx_do_gameover
+sfx_chk_bonus
+    cmp #SFX_BONUS
+    bne sfx0_off
+    jmp sfx_do_bonus
 sfx0_off
     lda #$00
     sta sfx0Type
     sta AUDV0
-    beq sfx1_update
+    jmp sfx1_update
+    jmp sfx1_update
 sfx_do_fire
     lda #$0c
     sta AUDC0
@@ -3325,6 +3464,7 @@ sfx_do_explosion
 sfx_exp_vok
     sta AUDV0
     jmp sfx1_update
+    jmp sfx1_update
 sfx_do_land
     lda #$0c
     sta AUDC0
@@ -3337,15 +3477,27 @@ sfx_land_f
     lda #$08
     sta AUDV0
     jmp sfx1_update
+    jmp sfx1_update
 sfx_do_wave
     lda #$0c
     sta AUDC0
+    lda sfx0Timer
+    and #$0f                           ; 3 pulses of 16 frames (48 frames total)
+    sta tempvar
     lda #26
     sec
-    sbc sfx0Timer
+    sbc tempvar
     sta AUDF0
+    lda tempvar
+    cmp #$04                           ; 4-frame gap between pulses
+    bcc sfx_wave_mute
     lda #$08
+    bne sfx_wave_vol
+sfx_wave_mute
+    lda #$00
+sfx_wave_vol
     sta AUDV0
+    jmp sfx1_update
     jmp sfx1_update
 sfx_do_gameover
     lda #$08
@@ -3360,6 +3512,21 @@ sfx_do_gameover
     lda #$0f
 sfx_go_vok
     sta AUDV0
+    jmp sfx1_update
+sfx_do_bonus
+    lda #$0c
+    sta AUDC0
+    txa
+    lsr
+    lsr
+    lsr
+    clc
+    adc #14
+    sta AUDF0
+    lda #$08
+    sta AUDV0
+    jmp sfx1_update
+bitpos_b1 .byte $01,$02,$04,$08,$10,$20
 sfx1_update
     lda gameState
     cmp #STATE_PLAY
@@ -3439,6 +3606,56 @@ sfx1_off
     sta AUDV1
     rts
 
+; If all slots are empty or only paratroopers, spawn a helicopter or plane
+b1_check_empty_sky
+    lda foxholes
+    bmi b1_ces_done
+    lda #$ff
+    sta tempvar                        ; first free slot
+    ldx #MAXSPRITE-1
+b1_ces_loop
+    lda vpos,x
+    bpl b1_ces_active
+    stx tempvar
+    bpl b1_ces_next
+b1_ces_active
+    lda spriteAction,x
+    cmp #HELICOPTER_RIDE
+    bcc b1_ces_next
+    cmp #BOMB+1
+    bcc b1_ces_done                    ; heli/plane/bomb active -> do nothing
+b1_ces_next
+    dex
+    bpl b1_ces_loop
+    ldx tempvar
+    bmi b1_ces_done                    ; no free slot
+    lda rand1
+    eor frameCounter
+    and #$01
+    bne b1_ces_plane
+    lda #$3c
+    sta vpos,x
+    lda #$07
+    sta hpos,x
+    lda #$04
+    sta sprvmot,x
+    lda #$02
+    sta sprhmot,x
+    lda #$05
+    sta sizes,x
+    lda #HELICOPTER_GR
+    sta shapes,x
+    lda #HELICOPTER_RIDE
+    sta spriteAction,x
+    rts
+b1_ces_plane
+    lda #PLANE_INIT
+    sta spriteAction,x
+    lda #$00
+    sta vpos,x
+b1_ces_done
+    rts
+
 launch_routines
     inc rand1
     dec rand2
@@ -3500,7 +3717,7 @@ objectloop
     jsr launch_routines
     dey
     bpl objectloop
-    rts
+    jmp b1_check_empty_sky
 
     org $1ffa
     .byte <b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame
