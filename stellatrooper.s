@@ -170,6 +170,8 @@ sg_clrspr
     sta colorlo
     lda #$01
     sta CTRLPF                         ; set background control register (reflect)
+    lda #$82
+    sta COLUBK                         ; dark blue sky background
     lda #$05
     sta COLUPF                         ; set playfield to gray
     lda #$9c
@@ -1328,7 +1330,7 @@ ovs_b_next
     cpx #$06
     bcs ovs_b_done
     inc waveKills
-    lda bitpos,x
+    lda bonus_bits,x
     and foxholes
     bne ovs_b_next                     ; occupied -> skip immediately
     lda #$00
@@ -1337,7 +1339,7 @@ ovs_b_next
     lda #SFX_BONUS
     ldx #$0a
     jsr trigger_sfx0
-    lda #60
+    lda #30
     sta gameOverTimer
     jmp ovs
 ovs_b_done
@@ -1356,7 +1358,7 @@ ovs
 ovs_wait
     lda INTIM
     bne ovs_wait
-    lda #$0
+    lda #$82
     sta COLUBK
     jmp frameStart                     ; frameStart's sta WSYNC lands inside Overscan Line 30
 
@@ -1522,6 +1524,55 @@ il1                                    ; sets all sprites & missiles to not be d
     dex
     bpl il1
     jmp spawn_wave
+
+drawBonusScreen
+    ldx waveKills
+    bne dbs_show
+    ldx #162
+    jmp lb_pad2
+dbs_show
+    ldx #143
+dbs_pad
+    sta WSYNC
+    dex
+    bne dbs_pad
+    sta WSYNC                          ; fresh scanline for calcPosP1
+    ldx waveKills
+    dex
+    lda bonus_fh_x,x
+    jsr calcPosP1
+    sta HMP0
+    sta WSYNC
+dbs_pos
+    dey
+    bpl dbs_pos
+    sta RESP0
+    sta WSYNC
+    sta HMOVE
+    lda #$00
+    sta NUSIZ0
+    cpx #$03                           ; right-side slots (3..5) reflect like P1 in overscan
+    bcc dbs_noref
+    lda #$08
+dbs_noref
+    sta REFP0
+    ldy #$06
+dbs_draw
+    lda shape4,y
+    sta GRP0
+    lda color3,y
+    sta COLUP0
+    sta WSYNC
+    sta WSYNC
+    dey
+    bpl dbs_draw
+    lda #$00
+    sta GRP0
+    sta WSYNC
+    sta WSYNC
+    jmp overscan
+bonus_fh_x .byte $0b,$1b,$2b,$73,$83,$93
+bonus_bits .byte $20,$10,$08,$04,$02,$01
 
 ; Keep p1shlo, ship0..ship7, d0..d9, digit, and incscore on one 256-byte page (191 bytes)
 p1shlo ALIGN 256
@@ -1716,14 +1767,13 @@ d48_loop
 
 titleScreen
     lda #$00
-    sta COLUBK
     sta GRP0
     sta GRP1
     sta PF0
     sta PF1
     sta PF2
     sta ENAM1
-    ldx #17
+    ldx #7
 ts_pad1
     sta WSYNC
     dex
@@ -1731,7 +1781,7 @@ ts_pad1
     ldx #$00                           ; "PARA- "
     lda #$9c
     jsr draw48Row
-    ldx #7
+    ldx #3
 ts_pad2
     sta WSYNC
     dex
@@ -1739,7 +1789,7 @@ ts_pad2
     ldx #$06                           ; "TROOPR"
     lda #$1e
     jsr draw48Row
-    ldx #14
+    ldx #10
 ts_pad3
     sta WSYNC
     dex
@@ -1783,7 +1833,7 @@ ts_heli_col_ok
     lda #$00
     sta GRP0
     sta NUSIZ0
-    ldx #15
+    ldx #10
 ts_pad4
     sta WSYNC
     dex
@@ -1805,7 +1855,7 @@ ts_pulse_go
     ldx #18                            ; " FIRE "
     lda nxtsize
     jsr draw48Row
-    ldx #13
+    ldx #4
 ts_pad5
     sta WSYNC
     dex
@@ -1826,26 +1876,22 @@ ts_p1_pos
     sta REFP1
     sta WSYNC
     sta HMP1
-    ldx #$13                           ; draw bunker base + centered ship7 cannon
+    ldx #$1a                           ; draw centered ship7 cannon above 2-line bunker base
 ts_bunker_loop
     sta WSYNC
+    cpx #$14                           ; above bunker base ($1a..$14)?
+    bcs ts_no_base
     lda base,x
     sta PF2
-    cpx #$0c
+ts_no_base
+    cpx #$13                           ; cannon rows ($1a..$13 -> ship7[7..0])
     bcc ts_no_cannon
-    txa
-    sec
-    sbc #$0c
-    tay
-    lda ship7,y
+    lda ship7-$13,x
     sta GRP1
-    jmp ts_bunker_next
 ts_no_cannon
-    lda #$00
-    sta GRP1
-ts_bunker_next
+    sta WSYNC                          ; 2nd scanline to match 2-line kernel height
     dex
-    bpl ts_bunker_loop
+    bne ts_bunker_loop
     jmp overscan
 
 gameOverBanner
@@ -1948,7 +1994,6 @@ call_coll_b1
 
 levelBanner
     lda #$00
-    sta COLUBK
     sta GRP0
     sta GRP1
     sta PF0
@@ -1997,8 +2042,7 @@ lb_pad2
     jmp overscan
 
 bonusScreen
-    ldx #162
-    bne lb_pad2
+    jmp drawBonusScreen
 
     org $0f00
     rorg $df00
@@ -2092,6 +2136,11 @@ get_new_object                         ; STATUS = 0
     bpl gno_ok
     rts
 gno_ok
+    lda waveKills
+    cmp #12
+    bcc gno_wave_ok
+    rts
+gno_wave_ok
     lda waveNumber
     cmp #$07
     bcc gno_w_ok
@@ -2417,6 +2466,9 @@ hr_w_ok
 timeToDrop
     lda #$00
     sta spriteVar,y
+    lda waveKills
+    cmp #12
+    bcs exit_heli_ride
     lda waveNumber
     cmp #$02
     bcs hr_fast_drop
@@ -2478,6 +2530,13 @@ gfs_found
     rts
 
 plane_init                             ; STATUS = 6
+    lda waveKills
+    cmp #12
+    bcc pi_wave_ok
+    lda #GET_NEW_OBJECT
+    sta spriteAction,y
+    rts
+pi_wave_ok
     lda waveNumber
     cmp #$07
     bcc pi_w_ok
@@ -2592,6 +2651,9 @@ pl_chk_hpos
     bmi exit_plane
     lda spriteVar,y
     beq exit_plane
+    lda waveKills
+    cmp #12
+    bcs exit_plane
     lda rand2
     and #$1c
     cmp #$08
@@ -3157,33 +3219,10 @@ ssb1_skip
     rts
 
 inc_wave_kills_b1
-    inc waveKills
     lda waveKills
     cmp #12
-    bcc iwkb1_done
-    lda #$00
-    sta waveKills
-    inc waveNumber
-    lda #STATE_BONUS
-    sta gameState
-    lda #$01
-    sta gameOverTimer
-    ldx #MAXMISSLE
-iwkb1_clr_m
-    lda #$dd
-    sta m1vpos,x
-    dex
-    bpl iwkb1_clr_m
-    ldx #MAXSPRITE-1
-iwkb1_clr_s
-    lda #$dd
-    sta vpos,x
-    lda #GET_NEW_OBJECT
-    sta spriteAction,x
-    dex
-    bpl iwkb1_clr_s
-    lda #$00
-    sta planeCount
+    bcs iwkb1_done
+    inc waveKills
 iwkb1_done
     rts
 
@@ -3717,7 +3756,54 @@ objectloop
     jsr launch_routines
     dey
     bpl objectloop
+    lda waveKills
+    cmp #12
+    bcs b1_check_wave_end
     jmp b1_check_empty_sky
+b1_check_wave_end
+    lda foxholes
+    bmi b1_wave_wait                   ; base overrun endgame active -> let it finish
+    ldx #MAXSPRITE-1
+b1_chk_troopers
+    lda spriteAction,x
+    beq b1_chk_next                    ; GET_NEW_OBJECT
+    cmp #TROOPER_FALLING+1
+    bcc b1_wave_wait                   ; FIND_HOLE(1)..TROOPER_FALLING(4)
+    cmp #GROUNDKILL
+    bcc b1_chk_next                    ; HELICOPTER_RIDE(5)..BOMB(8)
+    cmp #TROOPER_JUMP+1
+    bcc b1_wave_wait                   ; GROUNDKILL(9)..TROOPER_JUMP(D)
+b1_chk_next
+    dex
+    bpl b1_chk_troopers
+    lda #$00
+    sta waveKills
+    inc waveNumber
+    lda #STATE_BONUS
+    sta gameState
+    lda #$01
+    sta gameOverTimer
+    ldx #MAXMISSLE
+b1_we_clr_m
+    lda #$dd
+    sta m1vpos,x
+    dex
+    bpl b1_we_clr_m
+    ldx #MAXSPRITE-1
+b1_we_clr_s
+    lda #$dd
+    sta vpos,x
+    lda #GET_NEW_OBJECT
+    sta spriteAction,x
+    dex
+    bpl b1_we_clr_s
+    lda #$00
+    sta planeCount
+    sta shotPenaltyTimer
+    lda #$03
+    sta maxShots
+b1_wave_wait
+    rts
 
     org $1ffa
     .byte <b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame
