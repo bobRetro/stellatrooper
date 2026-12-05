@@ -918,6 +918,7 @@ vnot_a_missle
     tya
     eor #$80
     sta sprvmot,x
+    rts                                ; clamp at top boundary ($4c) without overshooting to $4d
 notvrlimit
     inc vpos,x
     jmp novmov
@@ -2136,11 +2137,6 @@ get_new_object                         ; STATUS = 0
     bpl gno_ok
     rts
 gno_ok
-    lda waveKills
-    cmp #12
-    bcc gno_wave_ok
-    rts
-gno_wave_ok
     lda waveNumber
     cmp #$07
     bcc gno_w_ok
@@ -2440,7 +2436,7 @@ hr_check_low
     sta sprvmot,y
     jmp h_not_2_low
 hr_check_hi
-    cmp #$48
+    cmp #$45
     bmi h_not_2_low
     lda sprvmot,y
     ora #$80                           ; bounce down
@@ -2466,9 +2462,6 @@ hr_w_ok
 timeToDrop
     lda #$00
     sta spriteVar,y
-    lda waveKills
-    cmp #12
-    bcs exit_heli_ride
     lda waveNumber
     cmp #$02
     bcs hr_fast_drop
@@ -2530,13 +2523,6 @@ gfs_found
     rts
 
 plane_init                             ; STATUS = 6
-    lda waveKills
-    cmp #12
-    bcc pi_wave_ok
-    lda #GET_NEW_OBJECT
-    sta spriteAction,y
-    rts
-pi_wave_ok
     lda waveNumber
     cmp #$07
     bcc pi_w_ok
@@ -2549,16 +2535,11 @@ pi_w_ok
     rts
 pi_ok
     inc planeCount
+    lda #SCREEN_HEIGHT
+    sta vpos,y
     ldx rand1
     lda oddframe,x
-    and #$f
-    clc
-    adc SCREEN_HEIGHT-#$10
-    sta vpos,y
-    ror
-    ror
-    ror
-    and #$7
+    and #$07
     tax
     lda plane_speed,x
     ldx waveNumber
@@ -2584,9 +2565,7 @@ plane_set_pos
     lda tempvar
     sta sprhmot,y
     stx hpos,y
-    lda rand2
-    and #$80                           ; random vertical direction (up/down)
-    ora #$06                           ; slight vertical drift (1 line / 32 frames)
+    lda #$00                           ; horizontal movement only
     sta sprvmot,y
     lda #$5
     sta sizes,y
@@ -2628,21 +2607,8 @@ plane_speed .byte $02,$02,$01,$01,$01,$01,$01,$01
 
 plane                                  ; STATUS = 7
     lda vpos,y
-    bpl pl_check_low
+    bpl pl_chk_hpos
     rts
-pl_check_low
-    cmp #$34
-    bpl pl_check_hi
-    lda sprvmot,y
-    and #$7f                           ; bounce up
-    sta sprvmot,y
-    jmp pl_chk_hpos
-pl_check_hi
-    cmp #$4a
-    bmi pl_chk_hpos
-    lda sprvmot,y
-    ora #$80                           ; bounce down
-    sta sprvmot,y
 pl_chk_hpos
     jsr checkHpos
     cmp #$60
@@ -2651,9 +2617,6 @@ pl_chk_hpos
     bmi exit_plane
     lda spriteVar,y
     beq exit_plane
-    lda waveKills
-    cmp #12
-    bcs exit_plane
     lda rand2
     and #$1c
     cmp #$08
@@ -2706,11 +2669,11 @@ bz1
     bmi bz1a
     rts                                ; no, exit
 bz1a
-; Check all active bomb copies against turret X span [$3c..$58]
+; Check all active bomb copies against turret X span [$3c..$62]
     lda hpos,y
     cmp #$3c
     bcc bomb_chk_c2
-    cmp #$59
+    cmp #$63
     bcs bomb_chk_c2
     jmp hit_turret
 bomb_chk_c2
@@ -2722,7 +2685,7 @@ bomb_chk_c2
     adc #$10
     cmp #$3c
     bcc bomb_chk_c3
-    cmp #$59
+    cmp #$63
     bcs bomb_chk_c3
     jmp hit_turret
 bomb_chk_c3
@@ -2734,7 +2697,7 @@ bomb_chk_c3
     adc #$20
     cmp #$3c
     bcc bomb_miss
-    cmp #$59
+    cmp #$63
     bcs bomb_miss
     jmp hit_turret
 bomb_miss
@@ -2813,22 +2776,25 @@ blowUpLoop
 blowUpLoopEnd
     dex
     bpl blowUpLoop
-    lda #TROOPER_ATTACK
-    sta spriteAction
-    lda #GET_NEW_OBJECT
-    sta spriteAction,y
-    sta spriteVar
-    sta sizes
-    sta sprvmot
-    sta sprhmot
     lda vpos,y
     sta vpos
     lda hpos,y
     sta hpos
-    lda #$dd
-    sta vpos,y
     lda #MAN_NO_CHUTE_GR
     sta shapes
+    lda #TROOPER_ATTACK
+    sta spriteAction
+    lda #GET_NEW_OBJECT
+    sta spriteVar
+    sta sizes
+    sta sprvmot
+    sta sprhmot
+    cpy #$00                           ; if already in slot 0, don't clear slot 0
+    beq kabm_done
+    sta spriteAction,y
+    lda #$dd
+    sta vpos,y
+kabm_done
     rts
 blowUpNext
     lda #GET_NEW_OBJECT
@@ -3219,10 +3185,36 @@ ssb1_skip
     rts
 
 inc_wave_kills_b1
+    inc waveKills
     lda waveKills
     cmp #12
-    bcs iwkb1_done
-    inc waveKills
+    bcc iwkb1_done
+    lda #$00
+    sta waveKills
+    inc waveNumber
+    lda #STATE_BONUS
+    sta gameState
+    lda #$01
+    sta gameOverTimer
+    ldx #MAXMISSLE
+iwkb1_clr_m
+    lda #$dd
+    sta m1vpos,x
+    dex
+    bpl iwkb1_clr_m
+    ldx #MAXSPRITE-1
+iwkb1_clr_s
+    lda #$dd
+    sta vpos,x
+    lda #GET_NEW_OBJECT
+    sta spriteAction,x
+    dex
+    bpl iwkb1_clr_s
+    lda #$00
+    sta planeCount
+    sta shotPenaltyTimer
+    lda #$03
+    sta maxShots
 iwkb1_done
     rts
 
@@ -3756,54 +3748,7 @@ objectloop
     jsr launch_routines
     dey
     bpl objectloop
-    lda waveKills
-    cmp #12
-    bcs b1_check_wave_end
     jmp b1_check_empty_sky
-b1_check_wave_end
-    lda foxholes
-    bmi b1_wave_wait                   ; base overrun endgame active -> let it finish
-    ldx #MAXSPRITE-1
-b1_chk_troopers
-    lda spriteAction,x
-    beq b1_chk_next                    ; GET_NEW_OBJECT
-    cmp #TROOPER_FALLING+1
-    bcc b1_wave_wait                   ; FIND_HOLE(1)..TROOPER_FALLING(4)
-    cmp #GROUNDKILL
-    bcc b1_chk_next                    ; HELICOPTER_RIDE(5)..BOMB(8)
-    cmp #TROOPER_JUMP+1
-    bcc b1_wave_wait                   ; GROUNDKILL(9)..TROOPER_JUMP(D)
-b1_chk_next
-    dex
-    bpl b1_chk_troopers
-    lda #$00
-    sta waveKills
-    inc waveNumber
-    lda #STATE_BONUS
-    sta gameState
-    lda #$01
-    sta gameOverTimer
-    ldx #MAXMISSLE
-b1_we_clr_m
-    lda #$dd
-    sta m1vpos,x
-    dex
-    bpl b1_we_clr_m
-    ldx #MAXSPRITE-1
-b1_we_clr_s
-    lda #$dd
-    sta vpos,x
-    lda #GET_NEW_OBJECT
-    sta spriteAction,x
-    dex
-    bpl b1_we_clr_s
-    lda #$00
-    sta planeCount
-    sta shotPenaltyTimer
-    lda #$03
-    sta maxShots
-b1_wave_wait
-    rts
 
     org $1ffa
     .byte <b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame

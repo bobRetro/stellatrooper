@@ -1,1 +1,1 @@
-H:\Atari\Coding\dasm-2.20.14.1\src\dasm.exe stellatrooper.s "-IH:\Atari\Coding\dasm-2.20.14.1\machines\atari2600" -f3 "-ostellatrooper.bin"
+H:\Atari\Coding\dasm-2.20.14.1\src\dasm.exe stellatrooper.s "-sstellatrooper.sym" "-IH:\Atari\Coding\dasm-2.20.14.1\machines\atari2600" -f3 "-ostellatrooper.bin"
