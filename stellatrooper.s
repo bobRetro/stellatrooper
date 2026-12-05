@@ -57,10 +57,11 @@ SFX_NONE                = $00
 SFX_FIRE                = $01
 SFX_HIT                 = $02
 SFX_EXPLOSION           = $03
-SFX_LAND                = $04
-SFX_WAVE                = $05
-SFX_GAMEOVER            = $06
-SFX_BONUS               = $07
+SFX_SPLAT               = $04
+SFX_LAND                = $05
+SFX_WAVE                = $06
+SFX_GAMEOVER            = $07
+SFX_BONUS               = $08
 
     SEG.U variables
     org $80
@@ -1496,33 +1497,6 @@ sw_clr
     sta spriteAction,x
     dex
     bpl sw_clr
-    ldx #$01
-isprtlp                                ; sets up helicopters
-    lda isprvpos,x
-    sta vpos,x
-    lda isprhpos,x
-    sta hpos,x
-    lda isprvmot,x
-    sta sprvmot,x
-    lda waveNumber
-    cmp #$02
-    bcc sw_slow_heli
-    lda isprhmot_fast,x
-    bne sw_set_hmot
-sw_slow_heli
-    lda isprhmot,x
-sw_set_hmot
-    sta sprhmot,x
-    lda istatus,x
-    sta spriteAction,x
-    lda ishapes,x
-    sta shapes,x
-    lda isizes,x
-    sta sizes,x
-    lda #$00
-    sta spriteVar,x
-    dex
-    bpl isprtlp
     lda #$00
     sta planeCount
     rts
@@ -2069,14 +2043,6 @@ basend
 mvbit
 zero .byte $00
 bitpos .byte $01,$02,$04,$08,$10,$20,$40,$80
-ishapes .byte HELICOPTER_GR,HELICOPTER_GR
-isizes .byte $05,$05
-isprvpos .byte $30,$44
-isprhpos .byte $07,$94
-isprvmot .byte $04,$84
-isprhmot .byte $02,$82
-isprhmot_fast .byte $01,$82
-istatus .byte HELICOPTER_RIDE,HELICOPTER_RIDE
 
 startNewGame
     lda #$00
@@ -2129,6 +2095,11 @@ get_new_object                         ; STATUS = 0
     bpl gno_ok
     rts
 gno_ok
+    lda waveKills
+    cmp #12
+    bcc gno_wave_ok
+    rts
+gno_wave_ok
     lda waveNumber
     cmp #$07
     bcc gno_w_ok
@@ -2158,10 +2129,8 @@ gno_choose                             ; spawn plane or helicopter
     and #$07
     cmp #$03
     bcs gno_spawn_heli
-    ldx tempvar2
     lda planeCount
-    cmp wave_max_planes,x
-    bcs gno_spawn_heli
+    bne gno_spawn_heli                 ; max 1 plane onscreen at once
     lda #PLANE_INIT
     sta spriteAction,y
     bne no_new_object
@@ -2172,9 +2141,10 @@ gno_spawn_heli
     clc
     adc #$30
     sta vpos,y
+    ldx tempvar2
     lda rand1
     and #$80
-    ora #$04                           ; gentle vertical bob ($04 up or $84 down)
+    ora wave_heli_vspeed,x             ; wave-based vertical bob speed
     sta sprvmot,y
     lda #$00
     sta spriteVar,y
@@ -2183,7 +2153,7 @@ gno_spawn_heli
     lda #HELICOPTER_GR
     sta shapes,y
     ldx tempvar2
-    lda wave_heli_speed,x
+    lda wave_heli_hspeed,x
     bit rand2
     bpl gno_heli_left
     ora #$80
@@ -2202,8 +2172,8 @@ no_new_object
     rts
 
 wave_spawn_mask .byte $3f,$3f,$37,$1f,$17,$0f,$0f,$07
-wave_max_planes .byte $01,$02,$02,$02,$03,$03,$03,$03
-wave_heli_speed .byte $02,$02,$02,$01,$01,$01,$01,$01
+wave_heli_hspeed .byte $02,$02,$02,$01,$01,$01,$01,$01
+wave_heli_vspeed .byte $04,$03,$02,$01,$04,$03,$02,$01
 wave_drop_time .byte $15,$13,$12,$10,$0e,$0c,$0a,$09
 wave_diver_time .byte $02,$03,$04,$04,$05,$05,$06,$07
 
@@ -2379,9 +2349,13 @@ man_explode
     ldx #$01
     lda #$00
     jsr incscore_b2
+    lda #SFX_SPLAT
+    ldx #$0c
+    bne me2_play
 me2
     lda #SFX_EXPLOSION
     ldx #$18
+me2_play
     jsr set_sfx0_b1
     ldx #GET_NEW_OBJECT
 man_exp_2
@@ -2455,6 +2429,9 @@ hr_w_ok
 timeToDrop
     lda #$00
     sta spriteVar,y
+    lda waveKills
+    cmp #12
+    bcs exit_heli_ride
     lda waveNumber
     cmp #$02
     bcs hr_fast_drop
@@ -2536,15 +2513,21 @@ gfs_found
     rts
 
 plane_init                             ; STATUS = 6
-    lda waveNumber
-    cmp #$07
-    bcc pi_w_ok
-    lda #$07
-pi_w_ok
-    tax
+    lda waveKills
+    cmp #12
+    bcc pi_wave_ok
+    lda #GET_NEW_OBJECT
+    sta spriteAction,y
+    lda #$dd
+    sta vpos,y
+    rts
+pi_wave_ok
     lda planeCount
-    cmp wave_max_planes,x
-    bmi pi_ok
+    beq pi_ok
+    lda #GET_NEW_OBJECT
+    sta spriteAction,y
+    lda #$dd
+    sta vpos,y
     rts
 pi_ok
     inc planeCount
@@ -2630,6 +2613,9 @@ pl_chk_hpos
     bmi exit_plane
     lda spriteVar,y
     beq exit_plane
+    lda waveKills
+    cmp #12
+    bcs exit_plane
     lda rand2
     and #$1c
     cmp #$08
@@ -3200,36 +3186,10 @@ ssb1_skip
 inc_wave_kills_b1
     lda foxholes
     bmi iwkb1_done                     ; base already overrun/dying -> don't end wave
-    inc waveKills
     lda waveKills
     cmp #12
-    bcc iwkb1_done
-    lda #$00
-    sta waveKills
-    inc waveNumber
-    lda #STATE_BONUS
-    sta gameState
-    lda #$01
-    sta gameOverTimer
-    ldx #MAXMISSLE
-iwkb1_clr_m
-    lda #$dd
-    sta m1vpos,x
-    dex
-    bpl iwkb1_clr_m
-    ldx #MAXSPRITE-1
-iwkb1_clr_s
-    lda #$dd
-    sta vpos,x
-    lda #GET_NEW_OBJECT
-    sta spriteAction,x
-    dex
-    bpl iwkb1_clr_s
-    lda #$00
-    sta planeCount
-    sta shotPenaltyTimer
-    lda #$03
-    sta maxShots
+    bcs iwkb1_done
+    inc waveKills
 iwkb1_done
     rts
 
@@ -3361,8 +3321,18 @@ coll_vpos_ok
     sta sprvmot+MAXSPRITE
     lda #$8
     sta explosion_timer
+    lda shapes,y
+    cmp #MAN_NO_CHUTE_GR
+    bcc coll_use_exp                   ; PLANE_GR / BOMB_GR -> explosion
+    cmp #HELI_BLOWUP_GR
+    bcs coll_use_exp                   ; HELI_BLOWUP_GR -> explosion
+    lda #SFX_SPLAT
+    ldx #$0c
+    bne coll_play_sfx
+coll_use_exp
     lda #SFX_EXPLOSION
     ldx #$18
+coll_play_sfx
     jsr set_sfx0_b1
 deal_w_coll
     sty tempvar
@@ -3467,8 +3437,12 @@ update_sfx_b1
     jmp sfx_do_gameover
 sfx_chk_bonus
     cmp #SFX_BONUS
-    bne sfx0_off
+    bne sfx_chk_splat
     jmp sfx_do_bonus
+sfx_chk_splat
+    cmp #SFX_SPLAT
+    bne sfx0_off
+    jmp sfx_do_splat
 sfx0_off
     lda #$00
     sta sfx0Type
@@ -3509,7 +3483,6 @@ sfx_do_explosion
     lda #$0f
 sfx_exp_vok
     sta AUDV0
-    jmp sfx1_update
     jmp sfx1_update
 sfx_do_land
     lda #$0c
@@ -3572,6 +3545,26 @@ sfx_do_bonus
     lda #$08
     sta AUDV0
     jmp sfx1_update
+sfx_do_splat
+    lda #$03                           ; gritty crunch onset
+    cpx #$08
+    bcs sfx_splat_c
+    lda #$0f                           ; low wet squish tail
+sfx_splat_c
+    sta AUDC0
+    lda #25
+    sec
+    sbc sfx0Timer                      ; sweep pitch downward (13 -> 25)
+    sta AUDF0
+    txa
+    clc
+    adc #$02                           ; quick volume decay
+    cmp #$0f
+    bcc sfx_splat_vok
+    lda #$0f
+sfx_splat_vok
+    sta AUDV0
+    jmp sfx1_update
 bitpos_b1 .byte $01,$02,$04,$08,$10,$20
 sfx1_update
     lda gameState
@@ -3601,13 +3594,53 @@ sfx1_chk_heli
     bne sfx1_next
 sfx1_chk_plane
     cmp #PLANE
-    bne sfx1_next
+    bne sfx1_chk_attack
     lda tempvar
     ora #$01
+    sta tempvar
+    bne sfx1_next
+sfx1_chk_attack
+    cmp #TROOPER_ATTACK
+    beq sfx1_set_march
+    cmp #TROOPER_JUMP
+    bne sfx1_next
+sfx1_set_march
+    lda tempvar
+    ora #$08
     sta tempvar
 sfx1_next
     dex
     bpl sfx1_scan
+    lda tempvar
+    and #$08
+    beq sfx1_try_bomb
+    lda explosion_timer                ; stop drum beat once turret explodes
+    bpl sfx1_try_bomb
+    lda frameCounter
+    lsr
+    lsr
+    lsr
+    and #$0f
+    tax
+    lda march_audf,x
+    beq sfx1_drum_mute
+    sta AUDF1
+    lda #$08                           ; white noise for bass/snare drum
+    sta AUDC1
+    lda frameCounter
+    and #$07
+    asl
+    sta tempvar
+    lda march_audv,x
+    sec
+    sbc tempvar
+    bpl sfx1_drum_vok
+sfx1_drum_mute
+    lda #$00
+sfx1_drum_vok
+    sta AUDV1
+    rts
+sfx1_try_bomb
     lda tempvar
     and #$04
     beq sfx1_try_heli
@@ -3652,6 +3685,9 @@ sfx1_off
     sta AUDV1
     rts
 
+march_audf .byte 29,0,9,0,29,0,9,7,9,0,9,0,29,0,8,8
+march_audv .byte 11,0,8,0,11,0,8,6,10,0,8,0,11,0,8,9
+
 ; If all slots are empty or only paratroopers, spawn a helicopter or plane
 b1_check_empty_sky
     lda foxholes
@@ -3683,9 +3719,15 @@ b1_ces_next
     sta vpos,x
     lda #$07
     sta hpos,x
-    lda #$04
+    lda waveNumber
+    cmp #$07
+    bcc b1_ces_w_ok
+    lda #$07
+b1_ces_w_ok
+    tay
+    lda wave_heli_vspeed,y
     sta sprvmot,x
-    lda #$02
+    lda wave_heli_hspeed,y
     sta sprhmot,x
     lda #$05
     sta sizes,x
@@ -3763,7 +3805,47 @@ objectloop
     jsr launch_routines
     dey
     bpl objectloop
+    lda waveKills
+    cmp #12
+    bcs b1_check_wave_end
     jmp b1_check_empty_sky
+b1_check_wave_end
+    lda foxholes
+    bmi b1_wave_wait                   ; base overrun endgame active -> let it finish
+    ldx #MAXSPRITE-1
+b1_chk_enemies
+    lda spriteAction,x
+    bne b1_wave_wait                   ; wait until all active enemies on screen are gone
+    dex
+    bpl b1_chk_enemies
+    lda #$00
+    sta waveKills
+    inc waveNumber
+    lda #STATE_BONUS
+    sta gameState
+    lda #$01
+    sta gameOverTimer
+    ldx #MAXMISSLE
+b1_we_clr_m
+    lda #$dd
+    sta m1vpos,x
+    dex
+    bpl b1_we_clr_m
+    ldx #MAXSPRITE-1
+b1_we_clr_s
+    lda #$dd
+    sta vpos,x
+    lda #GET_NEW_OBJECT
+    sta spriteAction,x
+    dex
+    bpl b1_we_clr_s
+    lda #$00
+    sta planeCount
+    sta shotPenaltyTimer
+    lda #$03
+    sta maxShots
+b1_wave_wait
+    rts
 
     org $1ffa
     .byte <b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame,<b1_startGame,>b1_startGame
