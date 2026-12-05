@@ -1633,7 +1633,7 @@ shapend .byte $00
 
 textFont
 ch_space .byte $00,$00,$00,$00,$00,$00,$00,$00
-ch_dash .byte $00,$00,$00,$7e,$7e,$00,$00,$00
+ch_L_font .byte $fe,$c0,$c0,$c0,$c0,$c0,$c0,$c0
 ch_A .byte $c6,$c6,$c6,$fe,$c6,$c6,$6c,$38
 ch_E .byte $fe,$c0,$c0,$c0,$f8,$c0,$c0,$fe
 ch_F .byte $c0,$c0,$c0,$c0,$f8,$c0,$c0,$fe
@@ -1648,7 +1648,7 @@ ch_T .byte $10,$10,$10,$10,$10,$10,$10,$fe
 ch_V .byte $38,$6c,$c6,$c6,$c6,$c6,$c6,$c6
 
 bannerStrings
-str_para .byte #<ch_P,#<ch_A,#<ch_R,#<ch_A,#<ch_dash,#<ch_space ; X=0
+str_para .byte #<ch_S,#<ch_T,#<ch_E,#<ch_L_font,#<ch_L_font,#<ch_A ; X=0
 str_trpr .byte #<ch_T,#<ch_R,#<ch_O,#<ch_O,#<ch_P,#<ch_R ; X=6
 str_press .byte #<ch_P,#<ch_R,#<ch_E,#<ch_S,#<ch_S,#<ch_space ; X=12
 str_fire .byte #<ch_space,#<ch_F,#<ch_I,#<ch_R,#<ch_E,#<ch_space ; X=18
@@ -1763,7 +1763,7 @@ ts_pad1
     sta WSYNC
     dex
     bne ts_pad1
-    ldx #$00                           ; "PARA- "
+    ldx #$00                           ; "STELLA"
     lda #$9c
     jsr draw48Row
     ldx #3
