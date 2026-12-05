@@ -1,0 +1,9 @@
+ram waveKills 0c
+ram foxholes 00
+ram spriteAction 0a 04
+ram shapes 03
+ram sizes 00 00
+ram vpos 18 1fe
+ram hpos 1b 1b
+ram sprvmot 00 00
+ram sprhmot 00 00

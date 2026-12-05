@@ -244,6 +244,7 @@ noReset
     ldx shapeheight,y
     stx nxtheight
 skip_vblank_sprites
+    jsr setup_score_zp
 
 Loop2
     ldy INTIM
@@ -251,24 +252,29 @@ Loop2
     sty WSYNC                          ; wait for horizontal sync (Active Line 1)
     ldy #$00
     sty VBLANK                         ; end vertical blanking
+    jsr drawScoreTop
     lda gameState
-    bne not_title_state
-    jmp titleScreen
-not_title_state
+    beq do_title_state                 ; 0 = STATE_TITLE
     cmp #STATE_GAMEOVER
-    bne not_gameover_state
-    jmp gameOverBanner
-not_gameover_state
+    bcc not_bonus_state                ; 1 = STATE_PLAY, 2 = STATE_DYING
+    beq do_gameover_state              ; 3 = STATE_GAMEOVER
     cmp #STATE_LEVEL
-    bne not_level_state
+    beq do_level_state                 ; 4 = STATE_LEVEL
+    jmp bonusScreen                    ; 5 = STATE_BONUS
+do_title_state
+    jmp titleScreen
+do_gameover_state
+    jmp gameOverBanner
+do_level_state
     jmp levelBanner
-not_level_state
-    cmp #STATE_BONUS
-    bne not_bonus_state
-    jmp bonusScreen
 not_bonus_state
-    sty WSYNC
-    sta HMOVE
+    jsr restore_p0_zp
+    sta WSYNC
+    lda #$00
+    sta spritePointer
+    sta countP0
+    lda #$56
+    sta COLUP0
     ldy p1pos
     lda p1hposlist,y
     sta p1hpos
@@ -382,11 +388,12 @@ resetLoopM1
     sta WSYNC
     sta HMOVE
     sta WSYNC
-    ldx vline
     lda #$0
     sta HMP1
     sta HMM1
     sta GRP1
+    jsr restore_p1_attrs
+    ldx vline
     jmp loop_003
 
 ; Trigger channel 0 SFX with priority check (preserves Y)
@@ -1002,66 +1009,7 @@ fh1loop
     ldy #$6                            ;2
     jmp skipSync                       ;3
 
-fhLine5 ALIGN 256
-    cpy #$5                            ;2
-    bne fhLine4                        ;2/3
-; set up score digit 3
-    lda score2                         ;3
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $f4                            ;3
-; set up score digit 2
-    lda score1                         ;3
-    and #$0f                           ;3
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $f2                            ;3
-; set up score digit 5
-    lda score3                         ;3
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $f8                            ;3
-    jmp fhLine0                        ;3
-
-fhLine4
-    cpy #$4                            ;2
-    bne fhLine3                        ;2/3
-; set up score digit 1
-    lda score1                         ;3
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    lsr                                ;2
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $f0                            ;3
-; set up score digit 6
-    lda score3                         ;3
-    and #$0f                           ;3
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $fa                            ;3
-    jmp fhLine0                        ;3
-
-fhLine3
-    cpy #$3
-    bne fhLine0
-; set up score digit 4
-    lda score2                         ;3
-    and #$0f                           ;3
-    tax                                ;2
-    lda digit,x                        ;4
-    sta $f6                            ;3
-
-fhLine0
+fhLine0 ALIGN 256
     sta WSYNC
 skipSync
     ldx shape4,y                       ;4
@@ -1081,22 +1029,12 @@ nomanf2
     sta GRP1                           ;3
     cpy #$0                            ;2
     bne nomanf3                        ;2/3
-    lda #>d0                           ;2
-    sta $f1                            ;3
-    sta $f3                            ;3
-    sta $f5                            ;3
-    sta $f7                            ;3
-    sta $f9                            ;3
-    sta $fb                            ;3
-    lda #$7                            ;2
-    sta tempvar                        ;3
     lda #$0                            ;2
 nomanf3
     sta WSYNC                          ; double up the man
     sta GRP1                           ;3
     dey                                ;2
-    bmi testit                         ;2/3
-    jmp fhLine5                        ;3
+    bpl fhLine0                        ;2/3
 testit
     sta HMCLR                          ;3
     lda #$0                            ;2
@@ -1106,39 +1044,102 @@ testit
     sta PF1                            ;3
     sta PF2                            ;3
 
-; Draw the 6-digit score (48-pixel sprite routine)
-drawScore
-    sta COLUP1                         ;3 black digits on $24 ground
-    sta COLUP0                         ;3
-    sta REFP0                          ;3 no reflection
-; must be ~37 cycles into scanline
-    sta RESP0                          ;3 reset player 0
-    sta RESP1                          ;3 reset player 1
-    sta REFP1                          ;3
-    lda #$03                           ;2 set both players to 3 copies
-    sta NUSIZ0                         ;3 1x magnification
-    sta NUSIZ1                         ;3
-    lda #$01                           ;2 set vertical delay on for both players
-    sta VDELP0                         ;3
-    sta VDELP1                         ;3
-    lda #$f0                           ;2 shift player 0 right 1 pixel
-    sta HMP0                           ;3
-    sta WSYNC
-    sta HMOVE                          ; move player 0
+drawScoreEnd
+    sta WSYNC                          ; Line 192 -> Overscan Line 1 starts after this
+    lda #$02
+    sta VBLANK                         ; blank video cleanly during overscan
+    lda #35                            ; 35 -> exits during Overscan Line 29
+    sta TIM64T
+    jmp ovs_dispatch
+
+; Top-of-screen 6-digit score setup & renderer (kept on $06xx page)
+setup_score_zp
+    lda score1
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda digit,x
+    sta $f0
+    lda score1
+    and #$0f
+    tax
+    lda digit,x
+    sta $f2
+    lda score2
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda digit,x
+    sta $f4
+    lda score2
+    and #$0f
+    tax
+    lda digit,x
+    sta $f6
+    lda score3
+    lsr
+    lsr
+    lsr
+    lsr
+    tax
+    lda digit,x
+    sta $f8
+    lda score3
+    and #$0f
+    tax
+    lda digit,x
+    sta $fa
+    lda #>d0
+    sta $f1
+    sta $f3
+    sta $f5
+    sta $f7
+    sta $f9
+    sta $fb
+    rts
+
+drawScoreTop
+    sta WSYNC                          ; Line 1: position P0/P1 for 48-pixel score
+    sta HMCLR                          ; 3
+    lda #$03                           ; 2 (both players 3 close copies)
+    sta NUSIZ0                         ; 3
+    sta NUSIZ1                         ; 3
+    lda #$01                           ; 2 (VDEL on)
+    sta VDELP0                         ; 3
+    sta VDELP1                         ; 3
+    lda #$00                           ; 2
+    sta REFP0                          ; 3
+    sta REFP1                          ; 3
+    lda #$0e                           ; 2 (white digits on dark blue sky)
+    sta COLUP0                         ; 3
+    sta COLUP1                         ; 3
+    nop                                ; 2 (cycle 37 -> RESP0 at 40, RESP1 at 43)
+    sta RESP0                          ; 3
+    sta RESP1                          ; 3
+    lda #$f0                           ; 2 (shift P0 1px right)
+    sta HMP0                           ; 3
+    lda #$07                           ; 2
+    sta tempvar                        ; 3
+    sta WSYNC                          ; Line 2
+    sta HMOVE
 drloop2
     ldy tempvar
-    lda ($F0),y                        ; get player0 copy1 data
+    lda ($F0),y
     sta GRP0
-    sta WSYNC
-    lda ($F2),y                        ; get player1 copy1 data
+    sta WSYNC                          ; Lines 3..10
+    lda ($F2),y
     sta GRP1
-    lda ($F4),y                        ; get player0 copy2 data
+    lda ($F4),y
     sta GRP0
-    lda ($F6),y                        ; get player1 copy2 data
+    lda ($F6),y
     sta tempvar2
-    lda ($F8),y                        ; get player0 copy3 data
+    lda ($F8),y
     tax
-    lda ($FA),y                        ; get player1 copy3 data
+    lda ($FA),y
     tay
     lda tempvar2
     sta GRP1
@@ -1146,7 +1147,7 @@ drloop2
     sty GRP1
     sta GRP0
     dec tempvar
-    bpl drloop2                        ; loop until done
+    bpl drloop2
     lda #$00                           ; clear player graphics & VDEL latches
     sta GRP1
     sta GRP0
@@ -1155,40 +1156,49 @@ drloop2
     sta NUSIZ1
     sta VDELP0
     sta VDELP1
+    sta HMCLR
+    sta WSYNC                          ; clean scanline boundary after score
+    rts
 
-drawScoreEnd
-    ldx p1pos
-    cpx #$6
-    bmi noref
-    lda #$8
-noref
-    sta REFP1
-    sta WSYNC                          ; Line 190
+restore_p0_zp
+    lda #>shape0
+    sta P0_shapeHiByte
+    lda #>colors
+    sta colorhi
+    ldx nxtsprt
+    stx currentSprite
+    ldy shapes,x
+    lda shapeList,y
+    sta P0_shapeLowByte
+    sta colorlo
+    rts
+
+p1_pen_col .byte $44,$9c,$9c
+
+restore_p1_attrs
     lda #$9c                           ; default solid blue (3 shots)
     ldx shotPenaltyTimer
-    beq dse_col_ok
+    beq rpz_col_ok
     lda frameCounter
     and #$08
-    beq dse_blink_color
+    beq rpz_blink_color
     lda #$00                           ; blink off phase
-    beq dse_col_ok
-dse_blink_color
-    lda maxShots
-    cmp #$01
-    beq dse_red
-    lda #$9c                           ; 2 shots: blink blue
-    bne dse_col_ok
-dse_red
-    lda #$44                           ; 1 shot: blink red
-dse_col_ok
+    beq rpz_col_ok
+rpz_blink_color
+    ldx maxShots
+    lda p1_pen_col-1,x                 ; 1=$44 red, 2=$9c blue
+rpz_col_ok
     sta COLUP1
-    sta WSYNC                          ; Line 191
-    sta WSYNC                          ; Line 192 -> Overscan Line 1 starts after this
-    lda #$02
-    sta VBLANK                         ; blank video cleanly during overscan
-    lda #35                            ; 35 -> exits during Overscan Line 29
-    sta TIM64T
+    lda #$00                           ; restore P1 reflection cleared by drawScoreTop
+    ldx p1pos
+    cpx #$06
+    bmi rpz_noref
+    lda #$08
+rpz_noref
+    sta REFP1
+    rts
 
+ovs_dispatch
     lda gameState
     cmp #STATE_TITLE
     bne not_ovs_title
@@ -1916,27 +1926,15 @@ go_pulse_go
     jsr draw48Row
     sta WSYNC
 ; Line 40: restore P0 kernel state clobbered by draw48Row ($f0-$fb)
+    jsr restore_p0_zp
+    sta WSYNC
+; Line 41: restore P1 kernel state and kernel line count
     lda #$00
     sta spritePointer
     sta countP0
-    lda #>shape0
-    sta P0_shapeHiByte
-    lda #>colors
-    sta colorhi
-    ldx nxtsprt
-    stx currentSprite
-    ldy shapes,x
-    lda shapeList,y
-    sta P0_shapeLowByte
-    sta colorlo
-    sta WSYNC
-; Line 41: restore P1 kernel state and kernel line count
-    lda #$9c
-    sta COLUP1
+    sta REFP0
     lda #$56
     sta COLUP0
-    lda #$00
-    sta REFP0
     ldy p1pos
     lda p1hposlist,y
     sta p1hpos
@@ -1946,12 +1944,6 @@ go_pulse_go
     sta P1_shapeLowByte
     lda #>ship0
     sta P1_shapeHiByte
-    ldx #$00
-    cpy #$06
-    bmi go_noref
-    ldx #$08
-go_noref
-    stx REFP1
     lda #SCREEN_HEIGHT - 20
     sta vline
     jmp setup_p1_m1
@@ -2213,6 +2205,7 @@ wave_spawn_mask .byte $3f,$3f,$37,$1f,$17,$0f,$0f,$07
 wave_max_planes .byte $01,$02,$02,$02,$03,$03,$03,$03
 wave_heli_speed .byte $02,$02,$02,$01,$01,$01,$01,$01
 wave_drop_time .byte $15,$13,$12,$10,$0e,$0c,$0a,$09
+wave_diver_time .byte $02,$03,$04,$04,$05,$05,$06,$07
 
 find_hole                              ; STATUS = 1
     lda foxholes
@@ -2483,10 +2476,30 @@ new_trooper
     bpl new_trooper_2
     rts
 new_trooper_2
+    stx tempvar                        ; save new trooper slot
+    lda waveNumber
+    cmp #$07
+    bcc nt_w_ok
+    lda #$07
+nt_w_ok
+    tax
+    lda wave_diver_time,x
+    sta tempvar2                       ; max diver ticks for this wave
+    lda rand1
+    eor rand2
+    eor frameCounter
+    and #$07
+nt_mod_loop
+    cmp tempvar2
+    bcc nt_mod_done
+    sbc tempvar2                       ; C=1 from cmp; wrap into 0..max-1
+    bcs nt_mod_loop
+nt_mod_done
+    adc #$01                           ; C=0 from bcc -> $01..wave_diver_time
+    ldx tempvar
+    sta spriteVar,x
     lda #DIVER
     sta spriteAction,x
-    lda #$2
-    sta spriteVar,x
     lda #MAN_HEAD_FIRST_GR
     sta shapes,x
     lda #$0
@@ -3185,6 +3198,8 @@ ssb1_skip
     rts
 
 inc_wave_kills_b1
+    lda foxholes
+    bmi iwkb1_done                     ; base already overrun/dying -> don't end wave
     inc waveKills
     lda waveKills
     cmp #12

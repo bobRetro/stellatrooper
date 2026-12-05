@@ -1,0 +1,14 @@
+ram gameState 01
+ram foxholes 3f
+ram planeCount 00
+ram explosion_timer ff
+ram sprtlst 00 01 02 03 04 05
+ram m1vpos dd dd dd
+ram spriteAction 04 00 00 00 00 00
+ram shapes 03 00 00 00 00 00
+ram sizes 00 00 00 00 00 00
+ram vpos 28 dd dd dd dd dd
+ram hpos 1b 00 00 00 00 00
+ram sprvmot 81 00 00 00 00 00
+ram sprhmot 00 00 00 00 00 00
+ram spriteVar 00 00 00 00 00 00
